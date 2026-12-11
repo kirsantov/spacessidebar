@@ -137,3 +137,5 @@ body.filedrag main { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 1
 .row.sel { background: var(--active); box-shadow: inset 0 0 0 1.5px var(--accent); }
 .row.sel.active { box-shadow: inset 0 0 0 1.5px var(--accent), 0 1px 2px rgb(0 0 0 / .12); }
 .ic.badge { width: 12px; height: 12px; color: var(--muted); stroke-width: 2; }
+/* индикатор вставки у вкладки внутри группы: ::before там занят линией группы */
+.row.ing.drop-before::before { left: 20px; right: 6px; top: -1px; bottom: auto; width: auto; height: 2px; background: var(--accent); opacity: 1; }

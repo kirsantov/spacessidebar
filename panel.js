@@ -223,6 +223,43 @@ async function setTabsBySpace(on) {
   await refreshTabs(); render(); syncGroups();
 }
 
+/* ---------- порядок вкладок: перетаскивание и «новая вкладка» ---------- */
+const isSpaceGroup = (gid) => { const g = allGroups.get(gid); return !!g && bySpace() && state.spaces.some((s) => s.name === g.title); };
+const unboundTabs = () => { const taken = boundTabIds(); return winTabs.filter((x) => !taken.has(x.id) && (!bySpace() || spaceOfTab(x) === activeId)); };
+const draggedTabIds = () => (selected.has(drag.tabId) ? winTabs.filter((y) => selected.has(y.id)).map((y) => y.id) : [drag.tabId]);
+
+// переставить вкладки рядом с целевой; если цель в группе — вкладки вступают в неё, иначе выходят из групп
+async function dropTabs(targetId, after) {
+  const ids = draggedTabIds().filter((id) => id !== targetId);
+  drag = null;
+  try {
+    for (const id of after ? ids.reverse() : ids) {
+      let s = await chrome.tabs.get(id), tg = await chrome.tabs.get(targetId);
+      if (s.pinned !== tg.pinned) continue;       // Chrome не даёт смешивать закреплённые и обычные
+      if (tg.groupId !== NO_GROUP) { if (s.groupId !== tg.groupId) await chrome.tabs.group({ tabIds: [id], groupId: tg.groupId }); }
+      else if (s.groupId !== NO_GROUP) await chrome.tabs.ungroup(id);
+      s = await chrome.tabs.get(id); tg = await chrome.tabs.get(targetId);
+      let index = tg.index + (after ? 1 : 0);
+      if (s.index < index) index--;
+      if (index !== s.index) await chrome.tabs.move(id, { index });
+    }
+  } catch (e) { console.warn('Spaces Sidebar: reorder', e); }
+  tabsChanged();
+}
+// плюс: новая вкладка встаёт на место первой в списке, то есть сразу под кнопкой
+async function newTabTop() {
+  const first = unboundTabs()[0];
+  if (!first) return chrome.tabs.create({ windowId: winId });
+  const pins = winTabs.filter((y) => y.pinned);
+  const index = first.pinned ? Math.max(...pins.map((y) => y.index)) + 1 : first.index;
+  const x = await chrome.tabs.create({ windowId: winId, index });
+  const want = !first.pinned && isSpaceGroup(first.groupId) ? first.groupId : NO_GROUP;
+  if (x.groupId !== want) {
+    if (want === NO_GROUP) await chrome.tabs.ungroup(x.id); else await chrome.tabs.group({ tabIds: [x.id], groupId: want });
+    await chrome.tabs.move(x.id, { index });
+  }
+}
+
 /* ---------- drag & drop ---------- */
 function clearDrop() {
   document.querySelectorAll('.drop-before,.drop-after,.drop-inside,.drop-root')
@@ -349,6 +386,19 @@ function tabRow(x, depth = 0) {
     xBtn(t('close'), () => chrome.tabs.remove(x.id)),
   );
   dragSource(row, { kind: 'tab', tabId: x.id });
+  row.addEventListener('dragover', (e) => {
+    if (!drag || drag.kind !== 'tab' || drag.tabId === x.id) return;
+    e.preventDefault(); e.stopPropagation();
+    clearDrop();
+    row.classList.add('drop-' + dropPos(e, row, { type: 'tab' }));
+  });
+  row.addEventListener('drop', (e) => {
+    if (!drag || drag.kind !== 'tab') return;
+    e.preventDefault(); e.stopPropagation();
+    const after = dropPos(e, row, { type: 'tab' }) === 'after';
+    clearDrop();
+    dropTabs(x.id, after);
+  });
   return row;
 }
 // группа вкладок Chrome — как папка, с обводкой цвета группы
@@ -797,7 +847,7 @@ async function init() {
   $('#pinCurrent').addEventListener('click', pinCurrent);
   $('#newFolder').addEventListener('click', newFolder);
   $('#menuBtn').addEventListener('click', mainMenu);
-  $('#newTab').addEventListener('click', () => chrome.tabs.create({}));
+  $('#newTab').addEventListener('click', () => newTabTop().catch((e) => console.warn('Spaces Sidebar: new tab', e)));
   $('#clearTabs').addEventListener('click', async () => {
     const taken = boundTabIds();
     const ids = winTabs.filter((x) => !taken.has(x.id) && !x.active && !x.pinned && (!bySpace() || spaceOfTab(x) === activeId)).map((x) => x.id);
