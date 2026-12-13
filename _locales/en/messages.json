@@ -174,10 +174,10 @@
   "message": "Restore backup…"
  },
  "tabsBySpaceOn": {
-  "message": "Keep tabs per Space (tab groups)"
+  "message": "Separate tabs for each Space"
  },
  "tabsBySpaceOff": {
-  "message": "Stop keeping tabs per Space"
+  "message": "Share tabs across all Spaces"
  },
  "importTitle": {
   "message": "Import"

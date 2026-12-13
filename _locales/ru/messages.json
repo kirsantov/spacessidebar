@@ -174,10 +174,10 @@
   "message": "Восстановить из бэкапа…"
  },
  "tabsBySpaceOn": {
-  "message": "Вкладки по Spaces (группы вкладок)"
+  "message": "Отдельные вкладки для каждого Space"
  },
  "tabsBySpaceOff": {
-  "message": "Отключить вкладки по Spaces"
+  "message": "Общие вкладки для всех Spaces"
  },
  "importTitle": {
   "message": "Импорт"
