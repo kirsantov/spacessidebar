@@ -274,5 +274,17 @@
  },
  "nestOff": {
   "message": "Don't nest tabs opened from a page"
+ },
+ "groupByDomain": {
+  "message": "Group tabs by $1"
+ },
+ "autoBackupOn": {
+  "message": "Auto-backup to Downloads"
+ },
+ "autoBackupOff": {
+  "message": "Turn off auto-backup"
+ },
+ "autoBackupText": {
+  "message": "Your Spaces are saved to Downloads/SpacesSidebar/spaces-sidebar-backup.json after every change. If you ever remove the extension, restore from this file (menu, Restore from backup)."
  }
 }

@@ -73,6 +73,30 @@ const pristine = () => state.spaces.every((s) => !s.items.length);
 function save() {
   lastSaved = JSON.stringify(state);
   chrome.storage.local.set({ state });
+  scheduleBackup();
+}
+// Автобэкап: при удалении расширения Chrome стирает его хранилище, поэтому копию кладём в Загрузки.
+// Файл перезаписывается при каждом изменении; нужен необязательный доступ downloads.
+const BACKUP_NAME = 'SpacesSidebar/spaces-sidebar-backup.json';
+let backupTimer;
+function scheduleBackup() {
+  if (!state.settings.autoBackup) return;
+  clearTimeout(backupTimer);
+  backupTimer = setTimeout(async () => {
+    try {
+      const url = URL.createObjectURL(new Blob([JSON.stringify({ spaces: state.spaces }, null, 2)], { type: 'application/json' }));
+      await chrome.downloads.download({ url, filename: BACKUP_NAME, conflictAction: 'overwrite', saveAs: false });
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { console.warn('Spaces Sidebar: auto backup', e); }
+  }, 3000);
+}
+async function toggleAutoBackup() {
+  if (state.settings.autoBackup) { state.settings.autoBackup = false; return save(); }
+  const ok = await chrome.permissions.request({ permissions: ['downloads'] }).catch(() => false);
+  if (!ok) return;
+  state.settings.autoBackup = true;
+  save(); scheduleBackup();
+  note(t('autoBackupOn'), t('autoBackupText'));
 }
 const saveSession = () => chrome.storage.session.set({ bindings, tabSpace, gcol, nest, tcol });
 
@@ -694,6 +718,29 @@ async function splitWith(x) {
   } catch (e) { note(t('splitFail'), String(e)); }
   clearSelect();
 }
+// «Сгруппировать вкладки этого домена»: собираем все открытые вкладки домена в одну группу.
+// Берём группу с названием домена (или группу самой вкладки, если она не Space-группа), иначе создаём новую.
+const hostOf = (u) => { try { const l = new URL(u); return /^https?:$/.test(l.protocol) ? l.hostname.replace(/^www\./, '').toLowerCase() : ''; } catch (e) { return ''; } };
+function domainTabs(host) {
+  const taken = boundTabIds();
+  return winTabs.filter((y) => !y.pinned && !taken.has(y.id) && hostOf(y.url || y.pendingUrl) === host && (y.groupId === NO_GROUP || isSpaceGroup(y.groupId)
+    || [...allGroups.values()].some((g) => g.id === y.groupId && g.title === host)));
+}
+async function groupByDomain(x) {
+  const host = hostOf(x.url || x.pendingUrl);
+  if (!host) return;
+  const tabs = domainTabs(host);
+  if (!tabs.some((y) => y.id === x.id)) tabs.push(x);
+  const own = allGroups.get(x.groupId);
+  const g = [...allGroups.values()].find((y) => y.windowId === winId && y.title === host)
+    || (own && !isSpaceGroup(own.id) ? own : null);
+  try {
+    const ids = tabs.filter((y) => !g || y.groupId !== g.id).map((y) => y.id);
+    const gid = ids.length ? await chrome.tabs.group(g ? { tabIds: ids, groupId: g.id } : { tabIds: ids, createProperties: { windowId: winId } }) : g.id;
+    if (!g) await chrome.tabGroups.update(gid, { title: host, color: GROUP_COLORS[HUES[allGroups.size % HUES.length]] || 'grey' });
+  } catch (e) { note(t('failTitle'), String(e)); }
+  clearSelect();
+}
 function pinTab(x) {
   if (!x.url || boundTabIds().has(x.id)) return;
   const node = { id: uid(), type: 'link', title: x.title || x.url, url: x.url };
@@ -710,6 +757,7 @@ function tabItems(tabs, x) {
   return [
     { label: n > 1 ? t('createGroupN', n) : t('createGroup'), fn: () => createGroup(tabs) },
     ...groups.map((g) => ({ label: t('addToGroup', g.title || t('group')), fn: () => { chrome.tabs.group({ tabIds: ids, groupId: g.id }).catch(() => {}); clearSelect(); } })),
+    n === 1 && hostOf(x.url || x.pendingUrl) && domainTabs(hostOf(x.url || x.pendingUrl)).length > 1 && { label: t('groupByDomain', hostOf(x.url || x.pendingUrl)), fn: () => groupByDomain(x) },
     grouped && { label: t('ungroup'), fn: () => { chrome.tabs.ungroup(ids).catch(() => {}); clearSelect(); } },
     '-',
     n === 1 && cur && cur.id !== x.id && { label: t('splitWith'), fn: () => splitWith(x) },
@@ -853,6 +901,7 @@ function mainMenu(e) {
     '-',
     { label: bySpace() ? t('tabsBySpaceOff') : t('tabsBySpaceOn'), fn: () => setTabsBySpace(!bySpace()) },
     { label: nestOn() ? t('nestOff') : t('nestOn'), fn: () => { state.settings.nestOpened = !nestOn(); save(); render(); } },
+    { label: state.settings.autoBackup ? t('autoBackupOff') : t('autoBackupOn'), fn: toggleAutoBackup },
     '-',
     { label: t('exportJson'), fn: exportJson },
     { label: t('restoreJson'), fn: pickFile },
