@@ -17,7 +17,7 @@ Not affiliated with The Browser Company.
 - **Split view.** Right-click a tab (or an open pin) and choose "Open side by side with current tab" to put both into Chrome's split view. Needs Chrome 155 or newer.
 - **Tabs per Space (optional).** Each Space gets a Chrome tab group; switching Spaces collapses the others. Off by default, toggle it in the menu.
 - **Import from Arc.** Drop `StorableSidebar.json` on the panel. Spaces, folders, pinned tabs and Favorites come over. Also imports a standard `bookmarks.html`.
-- **Backup.** Export and restore as JSON. Menu, "Auto-backup to Downloads" rewrites `Downloads/SpacesSidebar/spaces-sidebar-backup.json` after every change, so removing the extension no longer loses everything (asks for the optional `downloads` permission).
+- **Backup.** Export and restore as JSON. Menu, "Auto-backup to Downloads" rewrites `Downloads/SpacesSidebar/spaces-sidebar-backup.json` after every change (plus one copy per weekday), so removing the extension no longer loses everything. On by default; can be turned off in the menu.
 - Search across all Spaces, drag-and-drop ordering, light and dark themes, English and Russian UI.
 
 ## Install
@@ -42,7 +42,7 @@ To change the shortcut, open `chrome://extensions/shortcuts`.
 
 With git: `git pull`, then press the reload arrow on the extension's card in `chrome://extensions`.
 
-Without git: download the zip again, replace the folder contents, press the reload arrow. Always update in place: keep the same folder, replace its contents, press reload. Do not remove the extension, because Chrome erases its data on removal. Your Spaces live in the browser's storage, so they survive a reload. Turn on **Auto-backup to Downloads** in the menu to keep a restorable file anyway.
+Without git: download the zip again, replace the folder contents, press the reload arrow. Always update in place: keep the same folder, replace its contents, press reload. Do not remove the extension, because Chrome erases its data on removal. The extension ID is pinned by the `key` in `manifest.json`, so it stays the same wherever the folder lives. Moving to 0.5.0 changes the ID once (the old one came from the folder path): export a backup from the old copy first, load the new one, then restore. Your Spaces live in the browser's storage, so they survive a reload. Auto-backup to Downloads keeps a restorable file anyway.
 
 ### Установка (по-русски)
 

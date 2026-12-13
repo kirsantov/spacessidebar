@@ -286,5 +286,8 @@
  },
  "autoBackupText": {
   "message": "Your Spaces are saved to Downloads/SpacesSidebar/spaces-sidebar-backup.json after every change. If you ever remove the extension, restore from this file (menu, Restore from backup)."
+ },
+ "obRestore": {
+  "message": "Reinstalled? Restore from the automatic backup (Downloads/$1) with the same button."
  }
 }

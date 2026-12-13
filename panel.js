@@ -76,27 +76,33 @@ function save() {
   scheduleBackup();
 }
 // Автобэкап: при удалении расширения Chrome стирает его хранилище, поэтому копию кладём в Загрузки.
-// Файл перезаписывается при каждом изменении; нужен необязательный доступ downloads.
-const BACKUP_NAME = 'SpacesSidebar/spaces-sidebar-backup.json';
+// По умолчанию включён (autoBackup !== false). Основной файл перезаписывается при каждом изменении,
+// плюс по одной копии на день недели — на случай, если основной файл испортится или перезапишется плохим состоянием.
+const BACKUP_DIR = 'SpacesSidebar';
+const BACKUP_NAME = BACKUP_DIR + '/spaces-sidebar-backup.json';
+const autoBackupOn = () => state.settings.autoBackup !== false;
+const hasLinks = (items) => (items || []).some((n) => n.type === 'link' || hasLinks(n.children));
+const backupPayload = () => ({ app: 'spaces-sidebar', format: 2, exportedAt: new Date().toISOString(), activeSpaceId: state.activeSpaceId, settings: state.settings, spaces: state.spaces });
 let backupTimer;
 function scheduleBackup() {
-  if (!state.settings.autoBackup) return;
+  if (!autoBackupOn()) return;
   clearTimeout(backupTimer);
   backupTimer = setTimeout(async () => {
+    // пустое состояние (свежая установка) не должно затереть хороший бэкап
+    if (!state.spaces.some((s) => hasLinks(s.items))) return;
     try {
-      const url = URL.createObjectURL(new Blob([JSON.stringify({ spaces: state.spaces }, null, 2)], { type: 'application/json' }));
-      await chrome.downloads.download({ url, filename: BACKUP_NAME, conflictAction: 'overwrite', saveAs: false });
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backupPayload(), null, 2)], { type: 'application/json' }));
+      const day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getDay()];
+      for (const name of [BACKUP_NAME, `${BACKUP_DIR}/spaces-sidebar-backup-${day}.json`])
+        await chrome.downloads.download({ url, filename: name, conflictAction: 'overwrite', saveAs: false });
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (e) { console.warn('Spaces Sidebar: auto backup', e); }
   }, 3000);
 }
-async function toggleAutoBackup() {
-  if (state.settings.autoBackup) { state.settings.autoBackup = false; return save(); }
-  const ok = await chrome.permissions.request({ permissions: ['downloads'] }).catch(() => false);
-  if (!ok) return;
-  state.settings.autoBackup = true;
-  save(); scheduleBackup();
-  note(t('autoBackupOn'), t('autoBackupText'));
+function toggleAutoBackup() {
+  state.settings.autoBackup = !autoBackupOn();
+  save();
+  if (autoBackupOn()) note(t('autoBackupOn'), t('autoBackupText'));
 }
 const saveSession = () => chrome.storage.session.set({ bindings, tabSpace, gcol, nest, tcol });
 
@@ -533,6 +539,7 @@ function onboarding() {
     h('p', {}, t('obWhere')), copyLine(ARC_PATH),
     h('p', {}, t('obReveal')), copyLine(ARC_REVEAL),
     h('button', { class: 'primary', onclick: () => pickFile() }, t('obChoose')),
+    h('p', {}, t('obRestore', BACKUP_NAME)),
     !IS_WIN && h('p', { class: 'hint' }, t('obPickerHint')),
     h('p', { class: 'hint' }, t('obLocal')),
   );
@@ -853,7 +860,7 @@ async function onFile(file) {
   try { json = JSON.parse(text); } catch (e) { return note(t('failTitle'), t('failNotFile', file.name)); }
   if (json && Array.isArray(json.spaces) && json.spaces.every((s) => s && s.id && Array.isArray(s.items))) {
     if (!pristine() && !(await confirmDlg(t('restoreQ'), t('restoreText', json.spaces.length), t('replace')))) return;
-    state = migrate({ activeSpaceId: json.spaces[0].id, settings: state.settings, spaces: json.spaces });
+    state = migrate({ activeSpaceId: json.spaces.some((s) => s.id === json.activeSpaceId) ? json.activeSpaceId : json.spaces[0].id, settings: { ...state.settings, ...(json.settings || {}) }, spaces: json.spaces });
     activeId = state.activeSpaceId;
     save(); await refreshTabs(); render(); syncGroups();
     return;
@@ -889,7 +896,7 @@ async function addSpaces(found) {
   save(); await refreshTabs(); render(); syncGroups();
 }
 function exportJson() {
-  const blob = new Blob([JSON.stringify({ spaces: state.spaces }, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(backupPayload(), null, 2)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `spaces-sidebar-${new Date().toISOString().slice(0, 10)}.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
@@ -901,7 +908,7 @@ function mainMenu(e) {
     '-',
     { label: bySpace() ? t('tabsBySpaceOff') : t('tabsBySpaceOn'), fn: () => setTabsBySpace(!bySpace()) },
     { label: nestOn() ? t('nestOff') : t('nestOn'), fn: () => { state.settings.nestOpened = !nestOn(); save(); render(); } },
-    { label: state.settings.autoBackup ? t('autoBackupOff') : t('autoBackupOn'), fn: toggleAutoBackup },
+    { label: autoBackupOn() ? t('autoBackupOff') : t('autoBackupOn'), fn: toggleAutoBackup },
     '-',
     { label: t('exportJson'), fn: exportJson },
     { label: t('restoreJson'), fn: pickFile },

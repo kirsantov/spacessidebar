@@ -14,8 +14,9 @@ Spaces Sidebar does not collect, transmit or sell any data.
 | `sidePanel` | Show the sidebar in Chrome's side panel. |
 | `tabs` | List the open tabs of the window with their titles and addresses, pin the current tab, switch to or close a tab. |
 | `tabGroups` | Optional "Tabs per Space" mode: one tab group per Space. |
+| `unlimitedStorage` | Lifts the browser's size cap on the extension's local storage. |
 | `storage` | Keep your Spaces and pinned tabs on this device. |
 | `favicon` | Show site icons next to pinned tabs. |
-| `downloads` (optional) | Only if you turn on auto-backup: writes the backup JSON to your Downloads folder. Nothing is sent anywhere. |
+| `downloads` | Auto-backup (on by default, can be turned off): writes the backup JSON to your Downloads folder. Nothing is sent anywhere. |
 
 Contact: open an issue in the GitHub repository.
