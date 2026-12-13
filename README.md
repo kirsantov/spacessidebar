@@ -17,7 +17,7 @@ Not affiliated with The Browser Company.
 - **Split view.** Right-click a tab (or an open pin) and choose "Open side by side with current tab" to put both into Chrome's split view. Needs Chrome 155 or newer.
 - **Tabs per Space (optional).** Each Space gets a Chrome tab group; switching Spaces collapses the others. Off by default, toggle it in the menu.
 - **Import from Arc.** Drop `StorableSidebar.json` on the panel. Spaces, folders, pinned tabs and Favorites come over. Also imports a standard `bookmarks.html`.
-- **Backup.** Export and restore as JSON. Menu, "Auto-backup to Downloads" rewrites `Downloads/SpacesSidebar/spaces-sidebar-backup.json` after every change (plus one copy per weekday), so removing the extension no longer loses everything. On by default; can be turned off in the menu.
+- **Backup.** Export and restore as JSON. Menu, "Auto-backup to Downloads" rewrites `Downloads/SpacesSidebar/spaces-sidebar-backup.json` after a change to your data (at most every 10 minutes, silently, without download popups or history entries; plus one copy per weekday), so removing the extension no longer loses everything. On by default; can be turned off in the menu.
 - Search across all Spaces, drag-and-drop ordering, light and dark themes, English and Russian UI.
 
 ## Install
