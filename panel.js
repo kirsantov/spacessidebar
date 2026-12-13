@@ -83,21 +83,49 @@ const BACKUP_NAME = BACKUP_DIR + '/spaces-sidebar-backup.json';
 const autoBackupOn = () => state.settings.autoBackup !== false;
 const hasLinks = (items) => (items || []).some((n) => n.type === 'link' || hasLinks(n.children));
 const backupPayload = () => ({ app: 'spaces-sidebar', format: 2, exportedAt: new Date().toISOString(), activeSpaceId: state.activeSpaceId, settings: state.settings, spaces: state.spaces });
+// Бэкап не чаще раза в BACKUP_MIN_GAP и только если изменились сами данные (Spaces, закладки, настройки):
+// переключение Space или вкладок содержимое не меняет. Окно загрузок Chrome на время записи скрываем,
+// а запись из списка загрузок стираем (сам файл остаётся).
+const BACKUP_DELAY = 60e3, BACKUP_MIN_GAP = 10 * 60e3;
+const djb = (s) => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return h; };
+const dataHash = () => djb(JSON.stringify({ s: state.spaces, c: { ...state.settings, autoBackup: 0 } }));
 let backupTimer;
-function scheduleBackup() {
+async function scheduleBackup() {
   if (!autoBackupOn()) return;
+  const { backupMeta: m = {} } = await chrome.storage.local.get('backupMeta');
+  if (m.hash === dataHash()) return;
   clearTimeout(backupTimer);
-  backupTimer = setTimeout(async () => {
-    // пустое состояние (свежая установка) не должно затереть хороший бэкап
-    if (!state.spaces.some((s) => hasLinks(s.items))) return;
-    try {
-      const url = URL.createObjectURL(new Blob([JSON.stringify(backupPayload(), null, 2)], { type: 'application/json' }));
-      const day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getDay()];
-      for (const name of [BACKUP_NAME, `${BACKUP_DIR}/spaces-sidebar-backup-${day}.json`])
-        await chrome.downloads.download({ url, filename: name, conflictAction: 'overwrite', saveAs: false });
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    } catch (e) { console.warn('Spaces Sidebar: auto backup', e); }
-  }, 3000);
+  const wait = Math.max(BACKUP_DELAY, (m.at || 0) + BACKUP_MIN_GAP - Date.now());
+  backupTimer = setTimeout(runBackup, wait);
+}
+function downloadQuiet(url, filename) {
+  return new Promise((resolve, reject) => chrome.downloads.download({ url, filename, conflictAction: 'overwrite', saveAs: false }, (id) => {
+    if (chrome.runtime.lastError || id == null) return reject(new Error(chrome.runtime.lastError && chrome.runtime.lastError.message));
+    const done = (d) => {
+      if (d.id !== id || !d.state || d.state.current === 'in_progress') return;
+      chrome.downloads.onChanged.removeListener(done);
+      chrome.downloads.erase({ id }, () => resolve());
+    };
+    chrome.downloads.onChanged.addListener(done);
+  }));
+}
+async function runBackup() {
+  // пустое состояние (свежая установка) не должно затереть хороший бэкап
+  if (!autoBackupOn() || !state.spaces.some((s) => hasLinks(s.items))) return;
+  const hash = dataHash(), today = new Date().toDateString();
+  const { backupMeta: m = {} } = await chrome.storage.local.get('backupMeta');
+  if (m.hash === hash) return;
+  const ui = chrome.downloads.setUiOptions;
+  try {
+    if (ui) await ui.call(chrome.downloads, { enabled: false }).catch(() => {});
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backupPayload(), null, 2)], { type: 'application/json' }));
+    const day = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][new Date().getDay()];
+    await downloadQuiet(url, BACKUP_NAME);
+    if (m.day !== today) await downloadQuiet(url, `${BACKUP_DIR}/spaces-sidebar-backup-${day}.json`);
+    URL.revokeObjectURL(url);
+    await chrome.storage.local.set({ backupMeta: { at: Date.now(), hash, day: today } });
+  } catch (e) { console.warn('Spaces Sidebar: auto backup', e); }
+  finally { if (ui) ui.call(chrome.downloads, { enabled: true }).catch(() => {}); }
 }
 function toggleAutoBackup() {
   state.settings.autoBackup = !autoBackupOn();
@@ -938,6 +966,7 @@ async function init() {
   await refreshTabs();
   render();
   syncGroups();
+  scheduleBackup();
 
   for (const ev of ['onCreated', 'onRemoved', 'onUpdated', 'onActivated', 'onMoved', 'onAttached', 'onDetached', 'onReplaced'])
     chrome.tabs[ev].addListener(tabsChanged);
