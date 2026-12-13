@@ -23,6 +23,9 @@ let allGroups = new Map();  // groupId -> TabGroup
 let winTabs = [];
 let selected = new Set();   // выделенные вкладки (Ctrl/Cmd+клик)
 let gcol = {};              // groupId -> свёрнута ли группа в панели
+let openers = {};           // tabId -> tabId, с которой её открыли (пишет background.js)
+let nest = {};              // tabId -> родитель, заданный перетаскиванием (0 = отдельно)
+let tcol = {};              // tabId -> свёрнуты ли открытые с неё вкладки
 let filter = '';
 let drag = null;            // {kind:'node', id} | {kind:'tab', tabId}
 let lastSaved = '';
@@ -71,7 +74,7 @@ function save() {
   lastSaved = JSON.stringify(state);
   chrome.storage.local.set({ state });
 }
-const saveSession = () => chrome.storage.session.set({ bindings, tabSpace, gcol });
+const saveSession = () => chrome.storage.session.set({ bindings, tabSpace, gcol, nest, tcol });
 
 function walk(items, fn) {
   for (let i = 0; i < items.length; i++) {
@@ -115,6 +118,7 @@ async function refreshTabs() {
   winTabs = tabs.filter((x) => x.windowId === winId);
   for (const id of selected) if (!allTabs.has(id)) selected.delete(id);
   for (const k of Object.keys(gcol)) if (!allGroups.has(Number(k))) delete gcol[k];
+  for (const m of [nest, tcol]) for (const k of Object.keys(m)) if (!allTabs.has(Number(k))) delete m[k];
   let dirty = false;
   for (const [k, v] of Object.entries(bindings)) if (!allTabs.has(v) || !find(k)) { delete bindings[k]; dirty = true; }
   for (const k of Object.keys(tabSpace)) if (!allTabs.has(Number(k)) || !state.spaces.some((s) => s.id === tabSpace[k])) { delete tabSpace[k]; dirty = true; }
@@ -228,10 +232,50 @@ const isSpaceGroup = (gid) => { const g = allGroups.get(gid); return !!g && bySp
 const unboundTabs = () => { const taken = boundTabIds(); return winTabs.filter((x) => !taken.has(x.id) && (!bySpace() || spaceOfTab(x) === activeId)); };
 const draggedTabIds = () => (selected.has(drag.tabId) ? winTabs.filter((y) => selected.has(y.id)).map((y) => y.id) : [drag.tabId]);
 
+/* ---------- вкладки, открытые со страницы: вложены под исходную, как в Dia ---------- */
+const nestOn = () => state.settings.nestOpened !== false;
+const parentId = (x) => (x.id in nest ? nest[x.id] : openers[x.id]) || null;
+// корень «семьи»: поднимаемся по родителям в пределах той же группы; один уровень вложенности
+function rootOf(x, byId) {
+  let cur = x;
+  const seen = new Set([x.id]);
+  for (;;) {
+    const p = byId.get(parentId(cur));
+    if (!p || seen.has(p.id) || p.groupId !== x.groupId || p.pinned) return cur;
+    seen.add(p.id); cur = p;
+  }
+}
+// rootId -> дети в порядке полосы вкладок
+function families(tabs) {
+  const kids = new Map();
+  if (!nestOn()) return kids;
+  const byId = new Map(tabs.map((x) => [x.id, x]));
+  for (const x of tabs) {
+    if (x.pinned) continue;
+    const r = rootOf(x, byId);
+    if (r !== x) { if (!kids.has(r.id)) kids.set(r.id, []); kids.get(r.id).push(x); }
+  }
+  return kids;
+}
+
 // переставить вкладки рядом с целевой; если цель в группе — вкладки вступают в неё, иначе выходят из групп
 async function dropTabs(targetId, after) {
-  const ids = draggedTabIds().filter((id) => id !== targetId);
+  const picked = draggedTabIds().filter((id) => id !== targetId);
   drag = null;
+  const list = unboundTabs(), byId = new Map(list.map((x) => [x.id, x])), kids = families(list);
+  const tg0 = byId.get(targetId);
+  // бросок рядом с ребёнком — вступает в его семью; сразу под развёрнутым корнем — тоже; иначе отдельно
+  let joinTo = 0;
+  if (tg0 && nestOn()) {
+    const r = rootOf(tg0, byId);
+    if (r !== tg0) joinTo = r.id;
+    else if (after && kids.has(tg0.id) && !tcol[tg0.id]) joinTo = tg0.id;
+  }
+  for (const id of picked) if (id !== joinTo) nest[id] = joinTo;
+  saveSession();
+  // корень переезжает вместе со своими детьми
+  const ids = [];
+  for (const id of picked) for (const y of [{ id }, ...(kids.get(id) || [])]) if (y.id !== targetId && !ids.includes(y.id)) ids.push(y.id);
   try {
     for (const id of after ? ids.reverse() : ids) {
       let s = await chrome.tabs.get(id), tg = await chrome.tabs.get(targetId);
@@ -373,7 +417,7 @@ function targets(x) {
   return winTabs.filter((y) => selected.has(y.id));
 }
 
-function tabRow(x, depth = 0) {
+function tabRow(x, depth = 0, kids) {
   const row = h('div', {
     class: `row tab open${x.active ? ' active' : ''}${selected.has(x.id) ? ' sel' : ''}`, title: x.url, style: `--d:${depth}`,
     onclick: (e) => { if (e.metaKey || e.ctrlKey) toggleSelect(x.id); else { clearSelect(); focusTab(x); } },
@@ -383,6 +427,10 @@ function tabRow(x, depth = 0) {
     x.favIconUrl ? h('img', { class: 'fav', src: x.favIconUrl, alt: '' }) : h('span', { class: 'fav' }, icon('globe')),
     h('span', { class: 'title' }, x.title || x.url || t('newTab')),
     x.splitViewId > NO_SPLIT && icon('split', 'badge'),
+    kids && h('button', {
+      class: `kids${tcol[x.id] ? '' : ' open'}`, title: t('openedFrom'),
+      onclick: (e) => { e.stopPropagation(); tcol[x.id] = !tcol[x.id]; saveSession(); render(); },
+    }, h('span', {}, String(kids.length)), icon('chevron')),
     xBtn(t('close'), () => chrome.tabs.remove(x.id)),
   );
   dragSource(row, { kind: 'tab', tabId: x.id });
@@ -422,16 +470,28 @@ function groupRow(g, tabs) {
 // открытые вкладки: подряд идущие вкладки одной группы складываем под её заголовок
 function tabRows(tabs) {
   const spaceNames = new Set(state.spaces.map((s) => s.name));
+  const kids = families(tabs);
+  const isKid = new Set([...kids.values()].flat().map((y) => y.id));
+  // вкладка-корень и её дети одним блоком
+  const emit = (x, depth, deco) => {
+    const ks = kids.get(x.id);
+    const r = tabRow(x, depth, ks); deco(r);
+    if (!ks) return r;
+    const rows = [r];
+    if (!tcol[x.id]) for (const k of ks) { const kr = tabRow(k, depth + 1); deco(kr); rows.push(kr); }
+    return h('div', { class: 'family' }, rows);
+  };
   const out = [];
   for (let i = 0; i < tabs.length; i++) {
     const x = tabs[i];
     const g = allGroups.get(x.groupId);
-    if (!g || (bySpace() && spaceNames.has(g.title))) { out.push(tabRow(x)); continue; }
+    if (!g || (bySpace() && spaceNames.has(g.title))) { if (!isKid.has(x.id)) out.push(emit(x, 0, () => {})); continue; }
     let j = i;
     while (j < tabs.length && tabs[j].groupId === g.id) j++;
     const inG = tabs.slice(i, j);
     out.push(groupRow(g, inG));
-    if (!gcol[g.id]) for (const y of inG) { const r = tabRow(y, 1); r.classList.add('ing'); r.style.setProperty('--gc', groupCss(g.color)); out.push(r); }
+    const deco = (r) => { r.classList.add('ing'); r.style.setProperty('--gc', groupCss(g.color)); };
+    if (!gcol[g.id]) for (const y of inG) if (!isKid.has(y.id)) out.push(emit(y, 1, deco));
     i = j - 1;
   }
   return out;
@@ -792,6 +852,7 @@ function mainMenu(e) {
     { label: t('importHtml'), fn: pickFile },
     '-',
     { label: bySpace() ? t('tabsBySpaceOff') : t('tabsBySpaceOn'), fn: () => setTabsBySpace(!bySpace()) },
+    { label: nestOn() ? t('nestOff') : t('nestOn'), fn: () => { state.settings.nestOpened = !nestOn(); save(); render(); } },
     '-',
     { label: t('exportJson'), fn: exportJson },
     { label: t('restoreJson'), fn: pickFile },
@@ -811,7 +872,10 @@ async function init() {
   winId = (await chrome.windows.getCurrent()).id;
   state = migrate((await chrome.storage.local.get('state')).state || defaults());
   activeId = state.activeSpaceId;
-  const ses = await chrome.storage.session.get(['bindings', 'tabSpace', 'gcol']);
+  const ses = await chrome.storage.session.get(['bindings', 'tabSpace', 'gcol', 'openers', 'nest', 'tcol']);
+  openers = ses.openers || {};
+  nest = ses.nest || {};
+  tcol = ses.tcol || {};
   bindings = ses.bindings || {};
   tabSpace = ses.tabSpace || {};
   gcol = ses.gcol || {};
@@ -834,6 +898,7 @@ async function init() {
     if (area === 'session') {
       if (ch.bindings) bindings = ch.bindings.newValue || {};
       if (ch.tabSpace) tabSpace = ch.tabSpace.newValue || {};
+      if (ch.openers) openers = ch.openers.newValue || {};
       render();
     }
   });
