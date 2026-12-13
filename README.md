@@ -31,7 +31,9 @@ The extension is not in the Chrome Web Store. It installs from this repository i
 6. Pin the extension: puzzle icon in the toolbar, then the pin next to Spaces Sidebar.
 7. Click the icon or press Alt+S. The panel opens on the side.
 
-To move the panel to the left, open Chrome settings, Appearance, Side panel position.
+### Left or right side
+
+Chrome decides which side the panel opens on, not the extension: the side panel API has no position option. To switch sides, open `chrome://settings/appearance` and set **Side panel** to **Show on left** or **Show on right**. The setting applies to every side panel, and Spaces Sidebar moves at once, no reload needed.
 
 To change the shortcut, open `chrome://extensions/shortcuts`.
 
@@ -47,6 +49,8 @@ Without git: download the zip again, replace the folder contents, press the relo
 2. Откройте `chrome://extensions`, включите «Режим разработчика».
 3. Нажмите «Загрузить распакованное расширение» и выберите папку, в которой лежит `manifest.json`.
 4. Закрепите иконку расширения на панели и нажмите её (или Alt+S).
+
+Панель можно поставить слева или справа: откройте `chrome://settings/appearance` и в пункте «Боковая панель» выберите «Показывать слева» или «Показывать справа». Сторону выбирает Chrome, расширение на неё не влияет.
 
 Обновление: заменить содержимое папки (или `git pull`) и нажать стрелку перезагрузки на карточке расширения. Spaces хранятся в браузере и при обновлении сохраняются; перед удалением расширения сделайте экспорт бэкапа из меню.
 
