@@ -260,6 +260,7 @@ async function parkTabs(list) {
   const w = parkWin != null ? await chrome.windows.get(parkWin).catch(() => null) : null;
   let move = ids;
   if (!w) {
+    await chrome.storage.session.set({ parkingUntil: Date.now() + 5000 });   // background.js не должен принять окно-парковку за Cmd+N
     const nw = await chrome.windows.create({ tabId: ids[0], state: 'minimized', focused: false });
     parkWin = nw.id; move = ids.slice(1);
     chrome.windows.update(winId, { focused: true }).catch(() => {});

@@ -70,3 +70,31 @@ chrome.windows.onRemoved.addListener((wid) => queue(async () => {
   for (const [sid, urls] of Object.entries(spaceTabs)) if (sid !== state.activeSpaceId) spaceGhosts[sid] = [...(spaceGhosts[sid] || []), ...urls];
   await chrome.storage.local.set({ spaceGhosts });
 }));
+
+/* ---------- Cmd+N / Ctrl+N: вместо нового окна открываем новую вкладку ----------
+   Расширения не могут переназначить это сочетание, поэтому ловим появление пустого окна и сразу заменяем его
+   вкладкой в основном окне (в активном Space). Окно, которое пользователь создал перетаскиванием вкладки, и окно-парковку не трогаем. */
+let lastMain = null;
+chrome.windows.onFocusChanged.addListener((wid) => queue(async () => {
+  if (wid === chrome.windows.WINDOW_ID_NONE) return;
+  const { parkWin } = await sget('parkWin');
+  const w = await chrome.windows.get(wid).catch(() => null);
+  if (w && w.type === 'normal' && wid !== parkWin) lastMain = wid;
+}));
+chrome.windows.onCreated.addListener((win) => queue(async () => {
+  if (win.type !== 'normal' || win.incognito) return;
+  const { booted, parkWin, parkingUntil = 0 } = await sget(['booted', 'parkWin', 'parkingUntil']);
+  if (!booted || win.id === parkWin || Date.now() < parkingUntil) return;
+  const { state } = await chrome.storage.local.get('state');
+  if (!state || state.settings?.spaceTabs === false || state.settings?.cmdNTab === false) return;
+  const w = await chrome.windows.get(win.id, { populate: true }).catch(() => null);
+  if (!w || !w.tabs || w.tabs.length !== 1) return;
+  const url = w.tabs[0].url || w.tabs[0].pendingUrl || '';
+  if (url && !BLANK.test(url)) return;                      // окно с вкладкой, вынесенной перетаскиванием, оставляем
+  const others = (await chrome.windows.getAll({ windowTypes: ['normal'] })).filter((x) => x.id !== win.id && x.id !== parkWin && !x.incognito);
+  const target = others.find((x) => x.id === lastMain) || others.find((x) => x.state !== 'minimized') || others[0];
+  if (!target) return;
+  await chrome.tabs.create({ windowId: target.id, active: true });
+  await chrome.windows.update(target.id, { focused: true, ...(target.state === 'minimized' ? { state: 'normal' } : {}) });
+  await chrome.windows.remove(win.id);
+}));
