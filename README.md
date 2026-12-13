@@ -12,11 +12,12 @@ Not affiliated with The Browser Company.
 - **Pinned tabs and folders.** Click opens the page in a tab; the next click returns to that same tab instead of opening a duplicate. Closing the tab keeps the pin.
 - **Open tabs.** The unpinned tabs of the window sit below the pins. Drag one up to pin it, drag it onto a Space icon to move it there.
 - **Tab groups.** Chrome tab groups show up among the open tabs as folders outlined in the group's color. Ctrl/Cmd+click selects several tabs; right-click creates a group from them, adds them to an existing group, ungroups or closes them. Drag a tab onto a group header to add it. The group appears in Chrome's tab strip too.
+- **Group by domain.** Right-click a tab and choose "Group tabs by <domain>": every open tab of that site goes into one group (an existing group named after the domain is reused).
 - **Tabs opened from a page.** A link opened in a new tab nests under the tab it came from, as in Dia. The parent row shows a counter and collapses its children. Dragging a tab next to a nested one moves it into that block; dragging it elsewhere takes it out. Turn it off in the menu.
 - **Split view.** Right-click a tab (or an open pin) and choose "Open side by side with current tab" to put both into Chrome's split view. Needs Chrome 155 or newer.
 - **Tabs per Space (optional).** Each Space gets a Chrome tab group; switching Spaces collapses the others. Off by default, toggle it in the menu.
 - **Import from Arc.** Drop `StorableSidebar.json` on the panel. Spaces, folders, pinned tabs and Favorites come over. Also imports a standard `bookmarks.html`.
-- **Backup.** Export and restore as JSON.
+- **Backup.** Export and restore as JSON. Menu, "Auto-backup to Downloads" rewrites `Downloads/SpacesSidebar/spaces-sidebar-backup.json` after every change, so removing the extension no longer loses everything (asks for the optional `downloads` permission).
 - Search across all Spaces, drag-and-drop ordering, light and dark themes, English and Russian UI.
 
 ## Install
@@ -41,7 +42,7 @@ To change the shortcut, open `chrome://extensions/shortcuts`.
 
 With git: `git pull`, then press the reload arrow on the extension's card in `chrome://extensions`.
 
-Without git: download the zip again, replace the folder contents, press the reload arrow. Your Spaces live in the browser's storage, not in the folder, so they survive an update. They do not survive removing the extension: export a backup first (menu, Export backup).
+Without git: download the zip again, replace the folder contents, press the reload arrow. Always update in place: keep the same folder, replace its contents, press reload. Do not remove the extension, because Chrome erases its data on removal. Your Spaces live in the browser's storage, so they survive a reload. Turn on **Auto-backup to Downloads** in the menu to keep a restorable file anyway.
 
 ### Установка (по-русски)
 
@@ -52,7 +53,7 @@ Without git: download the zip again, replace the folder contents, press the relo
 
 Панель можно поставить слева или справа: откройте `chrome://settings/appearance` и в пункте «Боковая панель» выберите «Показывать слева» или «Показывать справа». Сторону выбирает Chrome, расширение на неё не влияет.
 
-Обновление: заменить содержимое папки (или `git pull`) и нажать стрелку перезагрузки на карточке расширения. Spaces хранятся в браузере и при обновлении сохраняются; перед удалением расширения сделайте экспорт бэкапа из меню.
+Обновление: не удаляйте расширение! Оставьте ту же папку, замените её содержимое (или `git pull`) и нажмите стрелку перезагрузки на карточке расширения. Spaces хранятся в браузере и при перезагрузке сохраняются; при удалении Chrome стирает их. Включите в меню «Автобэкап в Загрузки» — копия будет лежать в `Загрузки/SpacesSidebar/` и восстанавливается через «Восстановить из бэкапа».
 
 ## Importing from Arc
 

@@ -16,5 +16,6 @@ Spaces Sidebar does not collect, transmit or sell any data.
 | `tabGroups` | Optional "Tabs per Space" mode: one tab group per Space. |
 | `storage` | Keep your Spaces and pinned tabs on this device. |
 | `favicon` | Show site icons next to pinned tabs. |
+| `downloads` (optional) | Only if you turn on auto-backup: writes the backup JSON to your Downloads folder. Nothing is sent anywhere. |
 
 Contact: open an issue in the GitHub repository.
