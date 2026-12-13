@@ -15,7 +15,7 @@ Not affiliated with The Browser Company.
 - **Group by domain.** Right-click a tab and choose "Group tabs by <domain>": every open tab of that site goes into one group (an existing group named after the domain is reused).
 - **Tabs opened from a page.** A link opened in a new tab nests under the tab it came from, as in Dia. The parent row shows a counter and collapses its children. Dragging a tab next to a nested one moves it into that block; dragging it elsewhere takes it out. Turn it off in the menu.
 - **Split view.** Right-click a tab (or an open pin) and choose "Open side by side with current tab" to put both into Chrome's split view. Needs Chrome 155 or newer.
-- **Tabs per Space (optional).** Each Space gets a Chrome tab group; switching Spaces collapses the others. Off by default, toggle it in the menu.
+- **Separate tabs per Space.** Each Space has its own set of open tabs, like in Arc. Switching Spaces swaps the tabs of the window: the tabs of the other Spaces are moved to a minimized "parking" window and brought back, with their state intact, when you return. New tabs belong to the active Space; drag a tab onto a Space icon to move it. Chrome-pinned tabs are shared by all Spaces. Cmd/Ctrl+N opens a new tab in the active Space instead of a new window (a window made by dragging a tab out is left alone). Turn it off in the menu (the parked tabs come back). See "Tabs per Space: how it works" below.
 - **Import from Arc.** Drop `StorableSidebar.json` on the panel. Spaces, folders, pinned tabs and Favorites come over. Also imports a standard `bookmarks.html`.
 - **Backup.** Export and restore as JSON. Menu, "Auto-backup to Downloads" rewrites `Downloads/SpacesSidebar/spaces-sidebar-backup.json` after a change to your data (at most every 10 minutes, silently, without download popups or history entries; plus one copy per weekday), so removing the extension no longer loses everything. On by default; can be turned off in the menu.
 - Search across all Spaces, drag-and-drop ordering, light and dark themes, English and Russian UI.
@@ -31,6 +31,15 @@ The extension is not in the Chrome Web Store. It installs from this repository i
 5. Click **Load unpacked** and select the unzipped folder, the one that contains `manifest.json`.
 6. Pin the extension: puzzle icon in the toolbar, then the pin next to Spaces Sidebar.
 7. Click the icon or press Alt+S. The panel opens on the side.
+
+### Tabs per Space: how it works
+
+Chrome has no API to hide tabs, so the extension parks them: tabs of inactive Spaces live in a separate minimized Chrome window, and `chrome.tabs.move` carries them back and forth. A moved tab is the same tab (scroll position, form input, playing audio, logged-in state), unlike close-and-reopen. The trade-offs:
+
+- A minimized window exists while any other Space has tabs. It shows up in the Dock/taskbar and in the window switcher. Don't close it: its tabs go with it (their addresses are kept and reopened when you switch to that Space, but page state is lost).
+- If you close the main window and keep the parking window, Chrome stays running with only the parked tabs.
+- After a browser restart tab ids change, so the extension keeps a list of tab addresses per Space (in local extension storage, never in the exported backup) and matches the restored tabs to it. If Chrome did not restore the parking window, the other Spaces' tabs are reopened (lazily loaded) when you switch to them.
+- The feature acts on the window the panel is open in; other windows are left alone.
 
 ### Left or right side
 

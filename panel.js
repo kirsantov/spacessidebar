@@ -6,6 +6,7 @@ const GROUP_COLORS = { 265: 'purple', 220: 'blue', 180: 'cyan', 140: 'green', 80
 const COLOR_HUE = { grey: null, blue: 220, red: 15, yellow: 80, green: 140, pink: 330, purple: 265, cyan: 180, orange: 40 };
 const groupCss = (c) => (COLOR_HUE[c] == null ? 'oklch(62% 0.02 260)' : `oklch(62% 0.17 ${COLOR_HUE[c]})`);
 const NO_GROUP = -1, NO_SPLIT = -1;
+const BLANK = /^(about:blank|about:newtab|chrome:\/\/new-?tab|chrome-search:|edge:\/\/newtab|brave:\/\/newtab)/i;
 const canSplit = () => typeof chrome.tabs.createSplit === 'function';
 const IS_WIN = /Win/i.test(navigator.platform || '');
 const ARC_PATH = IS_WIN
@@ -18,6 +19,10 @@ const LEGACY_ICONS = { '⭐': 'star', '🌙': 'moon', '🔲': 'grid', '📚': 'b
 let state, activeId, winId;
 let bindings = {};          // linkId -> tabId (до перезапуска браузера)
 let tabSpace = {};          // tabId -> spaceId (режим «вкладки по Spaces»)
+let parkWin = null;         // id свёрнутого окна, где лежат вкладки неактивных Spaces
+let parkGroups = {};        // tabId -> {title,color}: из какой группы Chrome вкладку убрали в парковку
+let ghosts = {};            // spaceId -> [url]: вкладки, окна которых браузер не восстановил (откроем при переключении)
+let switching = false;
 let allTabs = new Map();
 let allGroups = new Map();  // groupId -> TabGroup
 let winTabs = [];
@@ -67,13 +72,14 @@ function migrate(st) {
   return st;
 }
 const space = () => state.spaces.find((s) => s.id === activeId) || state.spaces[0];
-const bySpace = () => !!state.settings.tabsBySpace;
+const bySpace = () => state.settings.spaceTabs !== false;   // по умолчанию включено
 const pristine = () => state.spaces.every((s) => !s.items.length);
 
 function save() {
   lastSaved = JSON.stringify(state);
-  chrome.storage.local.set({ state });
+  const p = chrome.storage.local.set({ state });
   scheduleBackup();
+  return p;
 }
 // Автобэкап: при удалении расширения Chrome стирает его хранилище, поэтому копию кладём в Загрузки.
 // По умолчанию включён (autoBackup !== false). Основной файл перезаписывается при каждом изменении,
@@ -132,7 +138,8 @@ function toggleAutoBackup() {
   save();
   if (autoBackupOn()) note(t('autoBackupOn'), t('autoBackupText'));
 }
-const saveSession = () => chrome.storage.session.set({ bindings, tabSpace, gcol, nest, tcol });
+const saveSession = () => chrome.storage.session.set({ bindings, tabSpace, gcol, nest, tcol, parkWin, parkGroups });
+const saveGhosts = () => chrome.storage.local.set({ spaceGhosts: ghosts });
 
 function walk(items, fn) {
   for (let i = 0; i < items.length; i++) {
@@ -180,20 +187,24 @@ async function refreshTabs() {
   let dirty = false;
   for (const [k, v] of Object.entries(bindings)) if (!allTabs.has(v) || !find(k)) { delete bindings[k]; dirty = true; }
   for (const k of Object.keys(tabSpace)) if (!allTabs.has(Number(k)) || !state.spaces.some((s) => s.id === tabSpace[k])) { delete tabSpace[k]; dirty = true; }
-  if (bySpace()) for (const x of winTabs) if (!spaceOfTab(x)) { tabSpace[x.id] = activeId; dirty = true; }
+  for (const x of tabs) { const f = tabLink(x.id); if (f && tabSpace[x.id] !== f.space.id) { tabSpace[x.id] = f.space.id; dirty = true; } }
+  if (bySpace()) for (const x of winTabs) if (!x.pinned && !spaceOfTab(x)) { tabSpace[x.id] = activeId; dirty = true; }
   if (dirty) saveSession();
 }
 let tabTimer;
 function tabsChanged() {
   clearTimeout(tabTimer);
   tabTimer = setTimeout(async () => {
+    if (switching) return;                       // по окончании переключения вызовем снова
     await refreshTabs();
+    if (switching) return;
     if (bySpace()) {
       const act = winTabs.find((x) => x.active);
-      const sid = act && spaceOfTab(act);
+      const sid = act && !act.pinned && spaceOfTab(act);
       if (sid) {
         lastActive[sid] = act.id;
-        if (sid !== activeId) { activeId = sid; state.activeSpaceId = sid; save(); }
+        // пользователь сам открыл вкладку другого Space (например, перетащил её в окно) — переключаемся на её Space
+        if (sid !== activeId) return switchSpace(sid, act.id);
       }
     }
     render();
@@ -206,6 +217,8 @@ async function focusTab(x) {
   if (x.windowId !== winId) chrome.windows.update(x.windowId, { focused: true });
 }
 async function openLink(n, background) {
+  const own = find(n.id);
+  if (!background && bySpace() && own && own.space.id !== activeId) { await switchSpace(own.space.id); await refreshTabs(); }
   if (background) return chrome.tabs.create({ url: n.url, active: false });
   let x = allTabs.get(bindings[n.id]);
   if (!x) {
@@ -227,67 +240,154 @@ async function pinCurrent() {
   saveSession(); save(); render(); syncGroups();
 }
 
-/* ---------- tab groups: по одной группе на Space, чужие свёрнуты ---------- */
-let syncing = false, syncAgain = false;
-const autoCollapsed = new Set();
-async function syncGroups() {
-  if (!bySpace()) return;
-  if (syncing) { syncAgain = true; return; }
-  syncing = true;
-  try {
-    const tabs = await chrome.tabs.query({ windowId: winId });
-    const groups = await chrome.tabGroups.query({ windowId: winId });
-    const activeTab = tabs.find((x) => x.active);
-    let dirty = false;
-    for (const s of state.spaces) {
-      let g = groups.find((y) => y.title === s.name);
-      // пользователь сам перетащил вкладку в группу Space — считаем это переносом
-      if (g) for (const x of tabs) if (x.groupId === g.id && !tabLink(x.id) && tabSpace[x.id] !== s.id) { tabSpace[x.id] = s.id; dirty = true; }
-    }
-    // группы, созданные пользователем (не Space), не трогаем: только сворачиваем, когда их Space не активен
-    const spaceGroupIds = new Set(groups.filter((y) => state.spaces.some((s) => s.name === y.title)).map((y) => y.id));
-    for (const g of groups) {
-      if (spaceGroupIds.has(g.id)) continue;
-      const inG = tabs.filter((x) => x.groupId === g.id);
-      if (!inG.length) continue;
-      const foreign = inG.every((x) => spaceOfTab(x) && spaceOfTab(x) !== activeId) && !(activeTab && inG.some((x) => x.id === activeTab.id));
-      if (foreign && !g.collapsed) { await chrome.tabGroups.update(g.id, { collapsed: true }); autoCollapsed.add(g.id); }
-      else if (!foreign && g.collapsed && autoCollapsed.has(g.id)) { await chrome.tabGroups.update(g.id, { collapsed: false }); autoCollapsed.delete(g.id); }
-    }
-    for (const s of state.spaces) {
-      const mine = tabs.filter((x) => !x.pinned && spaceOfTab(x) === s.id);
-      if (!mine.length) continue;
-      let g = groups.find((y) => y.title === s.name);
-      const stray = mine.filter((x) => (!g || x.groupId !== g.id) && (x.groupId === NO_GROUP || spaceGroupIds.has(x.groupId))).map((x) => x.id);
-      let gid = g && g.id;
-      if (stray.length) gid = await chrome.tabs.group(g ? { tabIds: stray, groupId: g.id } : { tabIds: stray, createProperties: { windowId: winId } });
-      const want = { title: s.name, color: GROUP_COLORS[s.hue] || 'grey', collapsed: s.id !== activeId && !(activeTab && mine.some((x) => x.id === activeTab.id)) };
-      if (!g || g.title !== want.title || g.color !== want.color || g.collapsed !== want.collapsed) await chrome.tabGroups.update(gid, want);
-    }
-    if (dirty) { saveSession(); render(); }
-  } catch (e) {
-    console.warn('Spaces Sidebar: tab groups', e); // например, пользователь тащит вкладку — повторим позже
-    setTimeout(syncGroups, 400);
-  } finally {
-    syncing = false;
-    if (syncAgain) { syncAgain = false; syncGroups(); }
+/* ---------- вкладки по Spaces ----------
+   Chrome не умеет прятать вкладки, поэтому вкладки неактивных Spaces «паркуются» в отдельном свёрнутом окне
+   (chrome.tabs.move между окнами сохраняет всё: страницу, прокрутку, звук, формы) и возвращаются обратно при
+   переключении. Принадлежность вкладки Space хранится в tabSpace, а для перезапуска браузера (когда id вкладок
+   меняются) background.js держит снимок адресов по Spaces: spaceTabs. */
+async function tabGroupInfo(x) {
+  if (x.groupId === NO_GROUP) return null;
+  const g = allGroups.get(x.groupId) || await chrome.tabGroups.get(x.groupId).catch(() => null);
+  return g ? { title: g.title || '', color: g.color } : null;
+}
+// переносим вкладки в окно-парковку (создаём его, если нет); в основном окне всегда остаётся хотя бы одна вкладка
+async function parkTabs(list) {
+  const ids = list.slice().sort((a, b) => a.index - b.index).map((x) => x.id);
+  if (!ids.length) return;
+  for (const x of list) { const g = await tabGroupInfo(x); if (g) parkGroups[x.id] = g; }
+  const rest = (await chrome.tabs.query({ windowId: winId })).filter((y) => !ids.includes(y.id));
+  if (!rest.length) { const nt = await chrome.tabs.create({ windowId: winId }); tabSpace[nt.id] = activeId; }
+  const w = parkWin != null ? await chrome.windows.get(parkWin).catch(() => null) : null;
+  let move = ids;
+  if (!w) {
+    await chrome.storage.session.set({ parkingUntil: Date.now() + 5000 });   // background.js не должен принять окно-парковку за Cmd+N
+    const nw = await chrome.windows.create({ tabId: ids[0], state: 'minimized', focused: false });
+    parkWin = nw.id; move = ids.slice(1);
+    chrome.windows.update(winId, { focused: true }).catch(() => {});
   }
+  await saveSession();
+  if (move.length) await chrome.tabs.move(move, { windowId: parkWin, index: -1 });
+}
+// возвращаем вкладки из парковки в основное окно, восстанавливая группы
+async function bringIn(list) {
+  const ids = list.slice().sort((a, b) => a.index - b.index).map((x) => x.id);
+  if (!ids.length) return;
+  if (parkWin != null) {
+    const left = (await chrome.tabs.query({ windowId: parkWin }).catch(() => [])).filter((y) => !ids.includes(y.id));
+    if (!left.length) { parkWin = null; await saveSession(); }   // окно закроется само, когда опустеет
+  }
+  await chrome.tabs.move(ids, { windowId: winId, index: -1 });
+  const byKey = new Map();
+  for (const id of ids) {
+    const g = parkGroups[id];
+    if (!g) continue;
+    const k = g.title + '\0' + g.color;
+    if (!byKey.has(k)) byKey.set(k, { g, ids: [] });
+    byKey.get(k).ids.push(id);
+    delete parkGroups[id];
+  }
+  for (const { g, ids: gi } of byKey.values()) {
+    try { const gid = await chrome.tabs.group({ tabIds: gi, createProperties: { windowId: winId } }); await chrome.tabGroups.update(gid, g); }
+    catch (e) { console.warn('Spaces Sidebar: regroup', e); }
+  }
+  saveSession();
+}
+const parkedTabsOf = async (sid) => (parkWin == null ? [] : (await chrome.tabs.query({ windowId: parkWin }).catch(() => [])).filter((x) => spaceOfTab(x) === sid));
+
+async function switchSpaceTabs(id, keepTabId) {
+  await refreshTabs();
+  const prev = activeId;
+  const cur = winTabs.find((x) => x.active);
+  if (cur && !cur.pinned && spaceOfTab(cur) === prev) lastActive[prev] = cur.id;
+  activeId = id; state.activeSpaceId = id;
+  await save();
+  let mine = await parkedTabsOf(id);
+  const fresh = [];
+  if (mine.length) await bringIn(mine);
+  else {
+    // окно парковки не пережило перезапуск — открываем сохранённые адреса (вкладки загрузятся лениво)
+    for (const url of ghosts[id] || []) {
+      try { const x = await chrome.tabs.create({ windowId: winId, url, active: false }); tabSpace[x.id] = id; fresh.push(x.id); chrome.tabs.discard(x.id).catch(() => {}); } catch (e) { /* адрес не открыть — пропускаем */ }
+    }
+    delete ghosts[id]; saveGhosts();
+  }
+  const now = await chrome.tabs.query({ windowId: winId });
+  const have = now.filter((x) => !x.pinned && spaceOfTab(x) === id);
+  if (!have.length) { const nt = await chrome.tabs.create({ windowId: winId }); tabSpace[nt.id] = id; have.push(nt); }
+  const target = (keepTabId && have.find((x) => x.id === keepTabId)) || have.find((x) => x.id === lastActive[id]) || have[0];
+  await saveSession();
+  if (!target.active) await chrome.tabs.update(target.id, { active: true });
+  const out = (await chrome.tabs.query({ windowId: winId })).filter((x) => !x.pinned && x.id !== target.id && spaceOfTab(x) !== id && spaceOfTab(x));
+  if (out.length) await parkTabs(out);
+}
+// всё, что в основном окне не из активного Space, уезжает в парковку (например, после перетаскивания вкладки на иконку Space)
+let reconciling = false;
+async function syncGroups() {
+  if (!bySpace() || switching || reconciling) return;
+  reconciling = true;
+  try {
+    await refreshTabs();
+    const act = winTabs.find((x) => x.active);
+    const out = winTabs.filter((x) => !x.pinned && spaceOfTab(x) && spaceOfTab(x) !== activeId && !(act && x.id === act.id));
+    if (out.length) { await parkTabs(out); await refreshTabs(); render(); }
+  } catch (e) { console.warn('Spaces Sidebar: park', e); }
+  finally { reconciling = false; }
 }
 async function setTabsBySpace(on) {
-  state.settings.tabsBySpace = on;
+  state.settings.spaceTabs = on;
   save();
-  if (!on) {
-    const groups = await chrome.tabGroups.query({ windowId: winId });
-    const ours = new Set(groups.filter((g) => state.spaces.some((s) => s.name === g.title)).map((g) => g.id));
-    const ids = winTabs.filter((x) => ours.has(x.groupId)).map((x) => x.id);
-    if (ids.length) await chrome.tabs.ungroup(ids);
+  if (on) await boot();
+  else if (parkWin != null) {
+    // выключаем режим: возвращаем все припаркованные вкладки
+    const back = await chrome.tabs.query({ windowId: parkWin }).catch(() => []);
+    await bringIn(back);
   }
   await refreshTabs(); render(); syncGroups();
 }
+// после перезапуска браузера или перезагрузки расширения id вкладок новые: восстанавливаем принадлежность по адресам
+async function rebuild() {
+  const loc = await chrome.storage.local.get(['spaceTabs', 'spaceGhosts']);
+  const ids = new Set(state.spaces.map((s) => s.id));
+  const pool = {};
+  for (const src of [loc.spaceTabs, loc.spaceGhosts]) for (const [sid, urls] of Object.entries(src || {})) if (ids.has(sid)) (pool[sid] = pool[sid] || []).push(...urls);
+  const take = (sid, url) => { const a = pool[sid]; const i = a ? a.indexOf(url) : -1; if (i < 0) return false; a.splice(i, 1); return true; };
+  const others = state.spaces.map((s) => s.id).filter((s) => s !== activeId);
+  const wins = await chrome.windows.getAll({ populate: true, windowTypes: ['normal'] });
+  wins.sort((a, b) => (b.id === winId) - (a.id === winId));
+  tabSpace = {};
+  let park = null;
+  for (const w of wins) {
+    const main = w.id === winId;
+    let all = true, any = false;
+    const blanks = [], count = {};
+    for (const x of (w.tabs || []).filter((y) => !y.pinned)) {
+      const url = x.url || x.pendingUrl || '';
+      if (!main && BLANK.test(url)) { blanks.push(x.id); continue; }   // пустые вкладки в снимок не попадают
+      const sid = (main ? [activeId, ...others] : [...others, activeId]).find((s) => take(s, url));
+      if (sid) { tabSpace[x.id] = sid; count[sid] = (count[sid] || 0) + 1; if (sid !== activeId) any = true; }
+      else { all = false; if (main) tabSpace[x.id] = activeId; }
+    }
+    if (!main && all && any && !park) {
+      park = w.id;
+      const top = Object.keys(count).filter((s) => s !== activeId).sort((x, y) => count[y] - count[x])[0];
+      for (const id of blanks) tabSpace[id] = top;
+    }
+  }
+  parkWin = park; parkGroups = {};
+  ghosts = {};
+  for (const s of others) if (pool[s] && pool[s].length) ghosts[s] = pool[s];
+  await saveGhosts();
+}
+async function boot() {
+  if ((await chrome.storage.session.get('booted')).booted) return;
+  if (bySpace()) await rebuild();
+  await chrome.storage.session.set({ booted: true });
+  await saveSession();
+}
 
 /* ---------- порядок вкладок: перетаскивание и «новая вкладка» ---------- */
-const isSpaceGroup = (gid) => { const g = allGroups.get(gid); return !!g && bySpace() && state.spaces.some((s) => s.name === g.title); };
-const unboundTabs = () => { const taken = boundTabIds(); return winTabs.filter((x) => !taken.has(x.id) && (!bySpace() || spaceOfTab(x) === activeId)); };
+const isSpaceGroup = () => false;   // группы по Spaces больше не создаём: вкладки Spaces живут в разных окнах
+const unboundTabs = () => { const taken = boundTabIds(); return winTabs.filter((x) => !taken.has(x.id) && (!bySpace() || x.pinned || spaceOfTab(x) === activeId)); };
 const draggedTabIds = () => (selected.has(drag.tabId) ? winTabs.filter((y) => selected.has(y.id)).map((y) => y.id) : [drag.tabId]);
 
 /* ---------- вкладки, открытые со страницы: вложены под исходную, как в Dia ---------- */
@@ -595,7 +695,7 @@ function render() {
   $('#pinned').replaceChildren(...rows);
 
   const taken = boundTabIds();
-  const tabs = winTabs.filter((x) => !taken.has(x.id) && (q ? match(x.title, x.url) : !bySpace() || spaceOfTab(x) === sp.id));
+  const tabs = winTabs.filter((x) => !taken.has(x.id) && (q ? match(x.title, x.url) : !bySpace() || x.pinned || spaceOfTab(x) === sp.id));
   $('#tabs').replaceChildren(...(q ? tabs.map((x) => tabRow(x)) : tabRows(tabs)));
 
   $('#spacesBar').replaceChildren(
@@ -613,16 +713,13 @@ function render() {
   );
 }
 
-async function switchSpace(id) {
-  activeId = id;
-  state.activeSpaceId = id;
-  save(); render();
-  if (bySpace()) {
-    const mine = winTabs.filter((x) => spaceOfTab(x) === id);
-    const x = mine.find((y) => y.id === lastActive[id]) || mine[0];
-    if (x && !x.active) await chrome.tabs.update(x.id, { active: true });
-    syncGroups();
-  }
+async function switchSpace(id, keepTabId) {
+  if (switching || id === activeId && !keepTabId) return;
+  if (!bySpace()) { activeId = id; state.activeSpaceId = id; save(); render(); return; }
+  switching = true;
+  try { await switchSpaceTabs(id, keepTabId); }
+  catch (e) { console.warn('Spaces Sidebar: switch', e); }
+  finally { switching = false; await refreshTabs(); render(); tabsChanged(); }
 }
 function stepSpace(d) {
   const i = state.spaces.findIndex((s) => s.id === activeId);
@@ -956,13 +1053,17 @@ async function init() {
   winId = (await chrome.windows.getCurrent()).id;
   state = migrate((await chrome.storage.local.get('state')).state || defaults());
   activeId = state.activeSpaceId;
-  const ses = await chrome.storage.session.get(['bindings', 'tabSpace', 'gcol', 'openers', 'nest', 'tcol']);
+  const ses = await chrome.storage.session.get(['bindings', 'tabSpace', 'gcol', 'openers', 'nest', 'tcol', 'parkWin', 'parkGroups']);
+  parkWin = ses.parkWin == null ? null : ses.parkWin;
+  parkGroups = ses.parkGroups || {};
+  ghosts = (await chrome.storage.local.get('spaceGhosts')).spaceGhosts || {};
   openers = ses.openers || {};
   nest = ses.nest || {};
   tcol = ses.tcol || {};
   bindings = ses.bindings || {};
   tabSpace = ses.tabSpace || {};
   gcol = ses.gcol || {};
+  await boot();
   await refreshTabs();
   render();
   syncGroups();
@@ -975,6 +1076,7 @@ async function init() {
     if (bySpace() && x.windowId === winId && !tabSpace[x.id]) { tabSpace[x.id] = activeId; saveSession(); }
   });
   chrome.storage.onChanged.addListener((ch, area) => {
+    if (area === 'local' && ch.spaceGhosts) ghosts = ch.spaceGhosts.newValue || {};
     if (area === 'local' && ch.state && ch.state.newValue && JSON.stringify(ch.state.newValue) !== lastSaved) {
       state = migrate(ch.state.newValue); lastSaved = JSON.stringify(state);
       if (!state.spaces.some((s) => s.id === activeId)) activeId = state.spaces[0].id;
@@ -983,6 +1085,7 @@ async function init() {
     if (area === 'session') {
       if (ch.bindings) bindings = ch.bindings.newValue || {};
       if (ch.tabSpace) tabSpace = ch.tabSpace.newValue || {};
+      if (ch.parkWin) parkWin = ch.parkWin.newValue == null ? null : ch.parkWin.newValue;
       if (ch.openers) openers = ch.openers.newValue || {};
       render();
     }
