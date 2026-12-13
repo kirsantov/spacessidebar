@@ -265,5 +265,14 @@
  },
  "selectHint": {
   "message": "Ctrl/Cmd+click to select several tabs"
+ },
+ "openedFrom": {
+  "message": "Tabs opened from this page"
+ },
+ "nestOn": {
+  "message": "Nest tabs opened from a page"
+ },
+ "nestOff": {
+  "message": "Don't nest tabs opened from a page"
  }
 }
