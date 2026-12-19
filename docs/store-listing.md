@@ -32,6 +32,7 @@ A sidebar for organizing pinned tabs into Spaces and folders and switching betwe
 - tabGroups: optional mode that keeps one tab group per Space and collapses the others.
 - storage: stores the user's Spaces and pinned tabs locally.
 - favicon: shows site icons next to pinned tabs.
+- webNavigation: uses onCreatedNavigationTarget to tell when a page opens a link in a new tab, so the sidebar can nest that tab under its source tab. Only the two tab IDs are stored, in session storage.
 - Remote code: none.
 
 ## Data usage
