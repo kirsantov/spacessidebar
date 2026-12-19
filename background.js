@@ -1,7 +1,7 @@
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 
-// Запоминаем, с какой вкладки открыта новая (ссылкой в новой вкладке). Chrome со временем
-// «забывает» openerTabId, а панель может быть закрыта — поэтому пишем сами, в session storage.
+// Запоминаем, с какой вкладки открыта новая (ссылкой в новой вкладке). Панель может быть закрыта,
+// поэтому пишем здесь, в session storage.
 let openers = null, chain = Promise.resolve();
 function edit(fn) {
   chain = chain.then(async () => {
@@ -10,11 +10,11 @@ function edit(fn) {
     await chrome.storage.session.set({ openers });
   }).catch((e) => console.warn('Spaces Sidebar: openers', e));
 }
-// Chrome ставит openerTabId и пустым новым вкладкам, открытым поверх активной (Ctrl+T и т. п.),
-// поэтому вкладку с about:blank или страницей новой вкладки за «открытую со страницы» не считаем.
-const BLANK = /^(about:blank|about:newtab|chrome:\/\/new-?tab|chrome-search:|edge:\/\/newtab|brave:\/\/newtab)/i;
-chrome.tabs.onCreated.addListener((x) => {
-  if (x.openerTabId && !BLANK.test(x.pendingUrl || x.url || '')) edit((o) => { o[x.id] = x.openerTabId; });
+// Только вкладки, которые открыла сама страница: ссылка с target=_blank, Ctrl/Cmd+клик, клик колесом,
+// window.open. tabs.onCreated не годится: Chrome ставит openerTabId = активная вкладка почти любой новой
+// вкладке (закладки Chrome, вкладки от расширений), и они вкладывались под то, что было открыто.
+chrome.webNavigation.onCreatedNavigationTarget.addListener(({ sourceTabId, tabId }) => {
+  if (sourceTabId > 0 && tabId > 0 && sourceTabId !== tabId) edit((o) => { o[tabId] = sourceTabId; });
 });
 chrome.tabs.onRemoved.addListener((id) => edit((o) => {
   // дети закрытой вкладки переходят к её родителю

@@ -18,6 +18,7 @@ Spaces Sidebar does not collect, transmit or sell any data.
 | `unlimitedStorage` | Lifts the browser's size cap on the extension's local storage. |
 | `storage` | Keep your Spaces and pinned tabs on this device. |
 | `favicon` | Show site icons next to pinned tabs. |
+| `webNavigation` | Notice when a page opens a link in a new tab, so that tab can be shown under the one it came from. Only the two tab IDs are kept, in memory, until the browser closes. |
 | `downloads` | Auto-backup (on by default, can be turned off): writes the backup JSON to your Downloads folder. Nothing is sent anywhere. |
 
 Contact: open an issue in the GitHub repository.
